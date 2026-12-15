@@ -1,84 +1,117 @@
-using System;
 using System.Collections;
-using System.Collections.Generic;
-using UnityEngine;
-using UnityEngine.UIElements;
 using System.IO;
-using UnityEngine.UI;
+using TMPro;
+using Unity.XR.CoreUtils;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using static FloorplanObject;
 
 public class UIManager : MonoBehaviour
 {
+    private const float TrackingTimeout = 2f;
+
     [SerializeField]
     private GameObject _mainMenu;
-
-    [SerializeField]
-    private Camera _camera;
-
-    [SerializeField]
-    private GameObject _cameraAxis;
 
     [SerializeField]
     private GameObject _usePreviousRoomBtn;
 
     [SerializeField]
-    private GameObject cameraPostionSlider;
-    
-    [SerializeField]
-    private GameObject cameraZoomSlider;
+    private GameObject _palette;
 
-    private float height, width;
+    [SerializeField]
+    private TMP_Text _realScaleLabel;
+
+    [SerializeField]
+    private GridBoard _board;
+
+    [SerializeField]
+    private FloorplanBuilder _realRoom;
+
+    [SerializeField]
+    private XROrigin _origin;
+
+    [SerializeField]
+    private InputAction _toggleBoard = new(binding: "<XRController>{LeftHand}/{MenuButton}");
+
     private void OnEnable()
     {
-        string path = Path.Combine(Application.streamingAssetsPath, "room_data_file.json");
-
-        if (!File.Exists(path))
-        {
-            _usePreviousRoomBtn.SetActive(false);
-        } else
-        {
-            _usePreviousRoomBtn.SetActive(true);
-        }
-
-        FloorplanManager.OnExecutionStart += disableMainMenu;
-        FloorplanManager.OnUpdateRoomScale += setCameraPosition;
-        FloorplanManager.OnExecutionEnd += enableMainMenu;
-
+        FloorplanManager.OnExecutionStart += OpenEditor;
+        FloorplanManager.OnExecutionEnd += ShowMainMenu;
+        _toggleBoard.performed += ToggleBoard;
+        _toggleBoard.Enable();
     }
 
     private void OnDisable()
     {
-        FloorplanManager.OnExecutionStart -= disableMainMenu;
-        FloorplanManager.OnUpdateRoomScale -= setCameraPosition;
-        FloorplanManager.OnExecutionEnd -= enableMainMenu;
+        FloorplanManager.OnExecutionStart -= OpenEditor;
+        FloorplanManager.OnExecutionEnd -= ShowMainMenu;
+        _toggleBoard.performed -= ToggleBoard;
+        _toggleBoard.Disable();
     }
 
-    private void enableMainMenu() {
+    private IEnumerator Start()
+    {
+        // The headset pose arrives a few frames after startup; until then the menu would open on the floor.
+        float deadline = Time.time + TrackingTimeout;
+        Transform head = _origin.Camera.transform;
+        while (head.localPosition == Vector3.zero && Time.time < deadline) yield return null;
+        ShowMainMenu();
+    }
+
+    private void ShowMainMenu()
+    {
+        if (_realRoom.gameObject.activeSelf) ToggleRealScale();
+        _board.gameObject.SetActive(false);
+        _palette.SetActive(false);
+        _usePreviousRoomBtn.SetActive(File.Exists(FloorplanManager.SavePath));
         _mainMenu.SetActive(true);
+        PlaceInFront(_mainMenu.transform, 1.5f, -0.1f, 0);
     }
-    private void disableMainMenu() 
+
+    private void OpenEditor()
     {
-        _mainMenu.SetActive( false);
+        PlacedObject.Selected = null;
+        _mainMenu.SetActive(false);
+        _palette.SetActive(true);
+        ShowBoard();
     }
 
-    private void setCameraPosition(float width, float height) {
-        this.width = width;
-        this.height = height;
-        Debug.Log("width: " + width + " heigth: " + height);
-        _cameraAxis.transform.position  = new Vector3(width / 2, 6, height / 2);
-        _camera.transform.localPosition = new Vector3(0,0, -(Math.Max(width, height) / 1.5f));
-    }
-
-    public void RotateCamera() {
-        Scrollbar slider = cameraPostionSlider.GetComponent<Scrollbar>();
-        _cameraAxis.transform.eulerAngles = new Vector3(0, 360 * slider.value, 0);
-        
-
-    
-    }
-    public void ChangeZoom()
+    public void ToggleRealScale()
     {
-        Scrollbar slider = cameraZoomSlider.GetComponent<Scrollbar>();
-        float value = Math.Max(width, height);
-        _camera.transform.localPosition = new Vector3(0, (Math.Max(width, height)) *  slider.value, -value / 1.5f + (-value * slider.value));
+        bool real = !_realRoom.gameObject.activeSelf;
+        _realRoom.gameObject.SetActive(real);
+        _realScaleLabel.text = real ? "Voltar ao projeto" : "Ver em escala real";
+
+        RoomFromJson room = FloorplanManager.Room;
+        Vector3 target = real ? new Vector3(room.width / 2f, FloorplanBuilder.FLOOR_TOP, room.height / 2f) : Vector3.zero;
+        Transform rig = _origin.transform, head = _origin.Camera.transform;
+        rig.position = new Vector3(target.x + rig.position.x - head.position.x, target.y, target.z + rig.position.z - head.position.z);
+        Physics.SyncTransforms();
+
+        if (real) _board.gameObject.SetActive(false);
+        else ShowBoard();
+    }
+
+    private void ToggleBoard(InputAction.CallbackContext _)
+    {
+        if (!_realRoom.gameObject.activeSelf) return;
+        if (_board.gameObject.activeSelf) _board.gameObject.SetActive(false);
+        else ShowBoard();
+    }
+
+    private void ShowBoard()
+    {
+        _board.gameObject.SetActive(true);
+        PlaceInFront(_board.transform, 0.65f, -0.5f, -25f);
+    }
+
+    private void PlaceInFront(Transform panel, float distance, float height, float tilt)
+    {
+        Transform head = _origin.Camera.transform;
+        Vector3 forward = Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized;
+        if (forward == Vector3.zero) forward = Vector3.forward;
+        panel.SetPositionAndRotation(head.position + forward * distance + Vector3.up * height,
+            Quaternion.LookRotation(forward) * Quaternion.Euler(tilt, 0, 0));
     }
 }

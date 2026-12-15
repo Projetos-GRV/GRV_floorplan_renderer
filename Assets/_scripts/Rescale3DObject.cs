@@ -8,21 +8,17 @@ public class Rescale3DObject : MonoBehaviour
 {
     public GameObject go;
 
-    public Vector3 GetBoundSize()
-    {
-        Bounds bounds = new Bounds(go.transform.position, Vector3.zero);
-        Renderer[] meshRenderes = go.GetComponentsInChildren<Renderer>(true)
-            .Where(mf => mf.gameObject != go.gameObject).ToArray();
+    public Vector3 GetBoundSize() => WorldBounds(gameObject).size;
 
-        if(meshRenderes.Length > 0)
-        {
-            foreach( var ms in meshRenderes)
-            {
-                bounds.Encapsulate(ms.bounds);
-            }
-        } 
-        return bounds.size;
+    public static Bounds WorldBounds(GameObject target)
+    {
+        Renderer[] renderers = target.GetComponentsInChildren<Renderer>(true);
+        if (renderers.Length == 0) return new Bounds(target.transform.position, Vector3.one);
+        Bounds bounds = renderers[0].bounds;
+        foreach (Renderer r in renderers) bounds.Encapsulate(r.bounds);
+        return bounds;
     }
+
     public void FitBoxSize(float targetSize) {
         if (go == null)
         {
@@ -39,25 +35,14 @@ public class Rescale3DObject : MonoBehaviour
     }
 
     public void FitSize(Vector3 targetSize, float r) {
-        
-        if (go == null) {
-            return;
-        }
+
+        transform.rotation = Quaternion.identity;
         Vector3 currentSize = GetBoundSize();
-        Vector3 scale = new Vector3();
-        scale.x =  targetSize.x / currentSize.x;
-        scale.y =   targetSize.y / currentSize.y;
-        scale.z =   targetSize.z / currentSize.z;
-        transform.localScale = new Vector3(1,1,1);
-
-        Vector3 newScale = new Vector3(
-            go.transform.localScale.x * scale.x,
-            go.transform.localScale.y * scale.y,
-            go.transform.localScale.z * scale.z
-        );
-
-
-        transform.localScale = newScale;
+        transform.localScale = Vector3.Scale(transform.localScale, new Vector3(
+            targetSize.x / currentSize.x,
+            targetSize.y / currentSize.y,
+            targetSize.z / currentSize.z
+        ));
         transform.localRotation = Quaternion.Euler(0f, r, 0f);
 
     }

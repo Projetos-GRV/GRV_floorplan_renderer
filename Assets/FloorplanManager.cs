@@ -1,35 +1,59 @@
 using System;
-using System.Collections;
-using System.Collections.Generic;
 using System.IO;
+using Newtonsoft.Json;
 using UnityEngine;
+using static FloorplanObject;
 
 public class FloorplanManager : Singleton
 {
     public static Action OnExecutionStart;
     public static Action OnExecutionEnd;
-    public static Action<float, float> OnUpdateRoomScale;
+    public static Action OnRoomChanged;
 
-    private GameObject room;
-    
+    public static RoomFromJson Room { get; private set; }
+
+    public static string SavePath => Path.Combine(Application.persistentDataPath, "room_data_file.json");
+
     public void CreateFloorplan()
     {
-        string execPath = Path.Combine(Application.dataPath, "_scripts", "UI", "interface.py");
-        var startInfo = new System.Diagnostics.ProcessStartInfo();
-        startInfo.FileName = "python";
-        startInfo.Arguments = execPath;
-        startInfo.UseShellExecute = false;
-        using (var process = System.Diagnostics.Process.Start(startInfo))
-        {
-            process.WaitForExit();
-        }
-        FloorplanManager.OnExecutionStart?.Invoke();
-    }
-    public void UsePreviousFloorplan() {
-        FloorplanManager.OnExecutionStart?.Invoke();
+        if (File.Exists(SavePath)) File.Copy(SavePath, SavePath + ".bak", true);
+        Open(new RoomFromJson { width = 5f, height = 3f });
     }
 
-    public void GoBackToMainMenu() {
-        FloorplanManager.OnExecutionEnd?.Invoke();
+    public void UsePreviousFloorplan()
+    {
+        try
+        {
+            RoomFromJson saved = JsonConvert.DeserializeObject<RoomFromJson>(File.ReadAllText(SavePath));
+            if (saved == null || saved.objects == null || !RoomRules.IsValidSize(saved.width, saved.height))
+                throw new IOException("room size or object list is missing");
+            Open(saved);
+        }
+        catch (Exception e) when (e is IOException || e is JsonException || e is UnauthorizedAccessException)
+        {
+            Debug.LogError($"Could not load {SavePath}: {e.Message}");
+            OnExecutionEnd?.Invoke();
+        }
+    }
+
+    public void GoBackToMainMenu()
+    {
+        OnExecutionEnd?.Invoke();
+    }
+
+    /// <summary>Saves the current room and tells every view to rebuild from it.</summary>
+    public static void Commit()
+    {
+        string temp = SavePath + ".tmp";
+        File.WriteAllText(temp, JsonConvert.SerializeObject(Room, Formatting.Indented));
+        File.Copy(temp, SavePath, true);
+        OnRoomChanged?.Invoke();
+    }
+
+    private static void Open(RoomFromJson room)
+    {
+        Room = room;
+        OnExecutionStart?.Invoke();
+        OnRoomChanged?.Invoke();
     }
 }

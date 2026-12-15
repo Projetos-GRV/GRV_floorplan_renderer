@@ -1,103 +1,87 @@
-﻿using UnityEngine;
+using UnityEngine;
+using UnityEngine.XR.Interaction.Toolkit;
+using UnityEngine.XR.Interaction.Toolkit.Interactables;
+using UnityEngine.XR.Interaction.Toolkit.Locomotion.Teleportation;
 using System.Collections.Generic;
 using System.Linq;
 using static FloorplanObject;
-using Newtonsoft.Json;
-using System.IO;
 
 public class FloorplanBuilder : MonoBehaviour
 {
-    
+    // Espessura padrão de parede (profundidade no eixo perpendicular). Ajuste aqui ou exponha em FloorplanObject.
+    private const float DEFAULT_WALL_THICKNESS = 0.1f;
+    public const float FLOOR_TOP = DEFAULT_WALL_THICKNESS / 2;
+
     [SerializeField]
     private FloorplanObject _staticData;
     [SerializeField]
-    // Espessura padrão de parede (profundidade no eixo perpendicular). Ajuste aqui ou exponha em FloorplanObject.
-    private const float DEFAULT_WALL_THICKNESS = 0.1f;
-    [SerializeField]
     private ModelList modelList;
+    [SerializeField]
+    private Material highlightMaterial;
+    [SerializeField]
+    private float wallHeight = RoomRules.WallHeight;
+    // A miniatura não tem colisores em piso e parede, que bloqueariam o raio dos controles.
+    [SerializeField]
+    private bool miniature;
 
     private GameObject _currentRoom;
+
+    public Transform Room => _currentRoom ? _currentRoom.transform : null;
+
     private void OnEnable()
     {
-        FloorplanManager.OnExecutionStart += CreateRoom;
-        FloorplanManager.OnExecutionEnd += DestroyRoom;
+        FloorplanManager.OnRoomChanged += CreateRoom;
+        if (FloorplanManager.Room != null) CreateRoom();
     }
     private void OnDisable()
     {
-        FloorplanManager.OnExecutionStart -= CreateRoom;
-        FloorplanManager.OnExecutionEnd -= DestroyRoom;
+        FloorplanManager.OnRoomChanged -= CreateRoom;
+        DestroyRoom();
     }
     public void CreateRoom()
     {
-        
-        string path = Path.Combine(Application.streamingAssetsPath, "room_data_file.json");
-        
-        if (!File.Exists(path))
-        {
-            Debug.LogError("JSON não encontrado em StreamingAssets!");
-            return;
-        }
-        string json = File.ReadAllText(path);
-        RoomFromJson newdata = JsonConvert.DeserializeObject<RoomFromJson>(json);
+        DestroyRoom();
+        RoomFromJson newdata = FloorplanManager.Room;
 
         Room room = new();
         room.name = "Novo Quarto";
+        // As paredes são centradas na borda do piso, então a área cresce meia espessura para manter a medida interna.
         FloorArea floor = new();
-        floor.x = 0;
-        floor.y = 0;
-        floor.w = newdata.width;
-        floor.h = newdata.height;
-
-        FloorplanManager.OnUpdateRoomScale?.Invoke(newdata.width, newdata.height);
+        floor.x = -DEFAULT_WALL_THICKNESS / 2;
+        floor.y = -DEFAULT_WALL_THICKNESS / 2;
+        floor.w = newdata.width + DEFAULT_WALL_THICKNESS;
+        floor.h = newdata.height + DEFAULT_WALL_THICKNESS;
         room.floor.Add(floor);
+        room.furniture.AddRange(newdata.objects);
 
-        foreach (var obj in newdata.objects)
+        foreach (var obj in newdata.objects.Where(RoomRules.IsDoor))
+        {
+            bool horizontal = obj.r % 180 == 0;
+            Door door = new();
+            door.name = obj.name;
+            door.x = horizontal ? obj.x - obj.w / 2 : (obj.r == 90 ? floor.x : floor.x + floor.w);
+            door.y = horizontal ? (obj.r == 0 ? floor.y : floor.y + floor.h) : obj.y - obj.w / 2;
+            door.r = horizontal ? 0 : 90;
+            door.width = obj.w;
+            door.height = Mathf.Min(obj.z, wallHeight);
+            door.offset = FLOOR_TOP;
+            room.doors.Add(door);
+        }
 
-
-            if (obj.name == "door")
-            {
-                Door door = new();
-                door.name = obj.name;
-                door.x = obj.r == 180 ? obj.x - (obj.w / 2): obj.x;
-                door.y = obj.r == 180 ? obj.y : obj.y - (obj.w / 2);
-                door.r = obj.r == 180 ? 0 : 90;
-                door.width = obj.w;
-                door.height = obj.z;
-                
-                door.offset = DEFAULT_WALL_THICKNESS / 2;
-                door.prefab = modelList.Get("SingleDoor");
-                room.doors.Add(door);
-                Debug.Log("Porta Y = " + door.y);
-
-            }
-            else {
-                Furniture furn = new();
-                furn.name = obj.name;
-                furn.x = obj.x;
-                furn.y = obj.y;
-                furn.r = obj.r;
-                furn.w = obj.w;
-                furn.h = obj.h;
-                furn.z = obj.z;
-                furn.offset = obj.offset + (DEFAULT_WALL_THICKNESS / 2);
-                Debug.Log("largura cama: " + furn.w);
-                room.furniture.Add(furn);
-            }
-          
-
-        
-        FloorplanObject fromJson = new FloorplanObject();
+        FloorplanObject fromJson = ScriptableObject.CreateInstance<FloorplanObject>();
         fromJson.defaultWallMaterial = _staticData.defaultWallMaterial;
         fromJson.defaultFloorMaterial = _staticData.defaultFloorMaterial;
         fromJson.rooms.Add(room);
         fromJson.modelList = modelList;
-        fromJson.wallHeight = 2.7f;
+        fromJson.wallHeight = wallHeight;
         BuildRooms(fromJson);
+        Destroy(fromJson);
     }
 
-    private void DestroyRoom() { 
+    private void DestroyRoom() {
         if(_currentRoom)
         {
+            _currentRoom.SetActive(false);
             Destroy(_currentRoom);
             _currentRoom = null;
         }
@@ -110,6 +94,8 @@ public class FloorplanBuilder : MonoBehaviour
 
             // Cria um GameObject contêiner para o cômodo
             GameObject comodoGO = new GameObject(string.IsNullOrEmpty(room.name) ? "Room" : room.name);
+            comodoGO.transform.SetParent(transform, false);
+            this._currentRoom = comodoGO;
 
             // 1) Gerar segmentos de parede a partir das áreas de piso, removendo sobreposições parciais
             List<WallSegment> walls = new List<WallSegment>();
@@ -120,14 +106,16 @@ public class FloorplanBuilder : MonoBehaviour
                     if (floor == null) continue;
                     // Cria o chão (plano) como um cubo fino
                     GameObject floorGO = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                    floorGO.transform.parent = comodoGO.transform;
-                    floorGO.transform.position = new Vector3(
+                    floorGO.transform.SetParent(comodoGO.transform, false);
+                    floorGO.transform.localPosition = new Vector3(
                         floor.x + floor.w / 2f,
                         0f,
                         floor.y + floor.h / 2f
                     );
                     floorGO.transform.localScale = new Vector3(floor.w, 0.1f, floor.h);
                     floorGO.name = "Chao";
+                    if (miniature) Destroy(floorGO.GetComponent<Collider>());
+                    else floorGO.AddComponent<TeleportationArea>().interactionLayers = InteractionLayerMask.GetMask("Teleport");
 
                     // Aplica material de piso
                     var floorRenderer = floorGO.GetComponent<MeshRenderer>();
@@ -153,7 +141,7 @@ public class FloorplanBuilder : MonoBehaviour
                 }
             }
 
-            // 2) Processar portas: subtrair intervalos de parede ocupados por portas e instanciar portas + trechos de parede acima do vão
+            // 2) Processar portas: subtrair intervalos de parede ocupados por portas e criar trechos de parede acima do vão
             if (room.doors != null && room.doors.Count > 0)
             {
                 ProcessDoors(room, walls, comodoGO, data);
@@ -174,57 +162,47 @@ public class FloorplanBuilder : MonoBehaviour
                 {
                     if (furn == null) continue;
 
-                    GameObject furnGO;
-                    // Tenta instanciar prefab via modelList, se existir
-                    if (!string.IsNullOrEmpty(furn.name) && data.modelList != null)
-                    {
-                        var prefab = data.modelList.Get(furn.name);
-                        if (prefab != null)
-                        {
-                            furnGO = Instantiate(prefab);
-                        }
-                        else
-                        {
-                            furnGO = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                        }
-                    }
-                    else
-                    {
-                        furnGO = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                    }
-
-                    furnGO.name = string.IsNullOrEmpty(furn.name) ? "Furniture" : furn.name;
-                    furnGO.transform.parent = comodoGO.transform;
-
-                    float posX = furn.x;
-                    float posZ = furn.y;
-                    float posY = furn.offset;
-
-                    furnGO.transform.localPosition = new Vector3(posX, posY, posZ);
-
-                    Rescale3DObject rs = furnGO.GetComponent<Rescale3DObject>();
-                    if(rs == null)
-                    {
-                        furnGO.transform.localScale = new Vector3(furn.h, furn.z, furn.w);
-                    }else
-                    {
-
-                        rs.FitSize(new Vector3(furn.w, furn.z,furn.h), furn.r);
-                    }
-  
-            
-
-
+                    var prefab = data.modelList.Get(RoomRules.IsDoor(furn) ? "SingleDoor" : furn.name);
+                    PlaceItem(furn, prefab, comodoGO.transform, data.wallHeight);
                 }
             }
-            this._currentRoom = comodoGO;
         }
+    }
+
+    /// <summary>
+    /// Instancia o modelo com as medidas do item, com o centro da base na posição dele, pronto para ser pego pelos controles.
+    /// </summary>
+    private void PlaceItem(Furniture item, GameObject prefab, Transform parent, float maxDoorHeight)
+    {
+        bool isDoor = RoomRules.IsDoor(item);
+        Vector3 size = new Vector3(item.w, isDoor ? Mathf.Min(item.z, maxDoorHeight) : item.z, item.h);
+
+        GameObject model = prefab != null ? Instantiate(prefab) : GameObject.CreatePrimitive(PrimitiveType.Cube);
+        if (model.TryGetComponent(out Rescale3DObject rescale)) rescale.FitSize(size, 0f);
+        else model.transform.localScale = size;
+        foreach (var modelCollider in model.GetComponentsInChildren<Collider>()) Destroy(modelCollider);
+
+        GameObject root = new GameObject(item.name);
+        root.layer = LayerMask.NameToLayer("Furniture");
+        Bounds bounds = Rescale3DObject.WorldBounds(model);
+        model.transform.position -= new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+        model.transform.SetParent(root.transform, true);
+
+        BoxCollider box = root.AddComponent<BoxCollider>();
+        box.size = size;
+        box.center = new Vector3(0, size.y / 2, 0);
+
+        root.transform.SetParent(parent, false);
+        root.transform.localPosition = new Vector3(item.x, item.offset + FLOOR_TOP, item.y);
+        root.transform.localRotation = Quaternion.Euler(0, item.r, 0);
+
+        root.AddComponent<XRSimpleInteractable>();
+        root.AddComponent<PlacedObject>().Init(item, parent, highlightMaterial);
     }
 
     /// <summary>
     /// Processa portas em room.doors:
     /// - Subtrai intervalos de parede ocupados pela porta dos segmentos existentes em 'walls'.
-    /// - Instancia o prefab de porta no vão.
     /// - Se door.height < data.wallHeight, instancia trecho de parede acima do vão.
     /// Essa versão reconstrói a lista de segmentos para evitar mutação durante iteração
     /// e usa tolerância para comparação de coordenadas.
@@ -313,9 +291,6 @@ public class FloorplanBuilder : MonoBehaviour
                         updatedWalls.Add(new WallSegment(horiz, coord, doorEnd, seg.End));
                     }
 
-                    // Instanciar porta no vão (apenas uma vez por porta)
-                    InstantiateDoor(door, comodoGO, data, defaultThickness);
-                
                     // Se porta não ocupa toda a altura, instanciar trecho superior de parede
                     if (door.height < wallHeight)
                     {
@@ -355,41 +330,6 @@ public class FloorplanBuilder : MonoBehaviour
         }
     }
 
-
-    /// <summary>
-    /// Instancia o prefab de porta em comodoGO, posicionado e rotacionado corretamente, e ajusta escala para width, height e espessura.
-    /// </summary>
-    private void InstantiateDoor(FloorplanObject.Door door, GameObject comodoGO, FloorplanObject data, float doorThickness)
-    {
-        if (door.prefab == null)
-        {
-            Debug.LogWarning($"Room '{comodoGO.name}': porta '{door.name}' não tem prefab atribuído.");
-            return;
-        }
-
-        Vector3 pos;
-        Quaternion rot;
-        if (door.r == 0)
-        {
-            pos = new Vector3(door.x + door.width/2, door.offset, door.y);
-        } else
-        {
-            pos = new Vector3(door.x, door.offset, door.y + door.width /2);
-        }
-        
-
-        GameObject doorGO = Instantiate(door.prefab);
-        doorGO.name = string.IsNullOrEmpty(door.name) ? "Door" : door.name;
-        doorGO.transform.localPosition = pos;
-        
-
-        float scaleX = door.width; 
-        float scaleY = door.height;
-        float scaleZ = DEFAULT_WALL_THICKNESS / 2;
-        
-        doorGO.GetComponent<Rescale3DObject>().FitSize(new Vector3(scaleX, scaleY, scaleZ), door.r);
-        doorGO.transform.parent = comodoGO.transform;
-    }
 
     /// <summary>
     /// Adiciona um segmento de parede, removendo sobreposições parciais com segmentos existentes.
@@ -457,7 +397,8 @@ public class FloorplanBuilder : MonoBehaviour
         }
 
         GameObject wallGO = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        wallGO.transform.parent = parent.transform;
+        wallGO.transform.SetParent(parent.transform, false);
+        if (miniature) Destroy(wallGO.GetComponent<Collider>());
         wallGO.transform.localPosition = pos;
         wallGO.transform.localScale = scale;
         wallGO.name = "Parede";

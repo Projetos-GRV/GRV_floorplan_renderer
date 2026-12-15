@@ -9,7 +9,7 @@ public class FloorplanObject : ScriptableObject
     public float wallHeight;
     public Material defaultFloorMaterial;
     public Material defaultWallMaterial;
-    public ModelList modelList = new();
+    public ModelList modelList;
     [System.Serializable]
     public class FloorArea
     {
@@ -31,6 +31,7 @@ public class FloorplanObject : ScriptableObject
     public class Furniture
     {
         public string name;
+        // x, y: footprint center in meters; w, h: footprint along local X/Z; z: height; r: yaw in degrees.
         public float x, y, w, h, z,r,offset;
     }
     [System.Serializable]
@@ -49,7 +50,7 @@ public class FloorplanObject : ScriptableObject
     {
         public float height;
         public float width;
-        public Furniture[] objects;
+        public List<Furniture> objects = new();
     }
 
 }
