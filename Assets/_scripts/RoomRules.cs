@@ -6,45 +6,76 @@ using static FloorplanObject;
 /// <summary>Placement rules in room space (meters), shared by the miniature and the full-scale view.</summary>
 public static class RoomRules
 {
-    public const float CellSize = 0.05f;
+    public const float CellSize = 0.1f;
     public const float WallHeight = 2.7f;
     public const float MinRoomSize = 1f;
     public const float MaxRoomSize = 10f;
-    private const float DoorHeight = 2.1f;
-    private const float DoorDepth = 0.1f;
+    public const float DoorDepth = 0.1f;
     private const float Tolerance = 0.001f;
 
-    public static bool IsDoor(Furniture item) => item.name == "door";
+    public static bool IsDoor(Furniture item) => IsDoor(item.name);
 
     public static bool IsValidSize(float width, float height) =>
         width >= MinRoomSize - Tolerance && width <= MaxRoomSize + Tolerance &&
         height >= MinRoomSize - Tolerance && height <= MaxRoomSize + Tolerance;
 
-    public static Furniture FromArea(RoomFromJson room, string name, Rect area, Vector3 naturalSize)
+    public static Furniture Create(string name, Vector3 size) =>
+        new() { name = name, w = size.x, h = IsDoor(name) ? DoorDepth : size.z, z = size.y };
+
+    public static bool IsDoor(string name) => name == "door";
+
+    /// <summary>Centers the item near the point with its footprint edges on the grid; doors also go to the nearest wall.</summary>
+    public static void MoveTo(RoomFromJson room, Furniture item, Vector2 point)
     {
-        Furniture item = new() { name = name, x = area.center.x, y = area.center.y };
+        Vector2 half = HalfExtents(item);
+        item.x = SnapEdge(point.x, half.x);
+        item.y = SnapEdge(point.y, half.y);
+        if (!IsDoor(item)) return;
 
-        if (IsDoor(item))
+        SnapToWall(room, item);
+        if (item.r % 180 == 0) item.x = Mathf.Clamp(SnapEdge(item.x, item.w / 2f), item.w / 2f, Mathf.Max(item.w / 2f, room.width - item.w / 2f));
+        else item.y = Mathf.Clamp(SnapEdge(item.y, item.w / 2f), item.w / 2f, Mathf.Max(item.w / 2f, room.height - item.w / 2f));
+    }
+
+    private static float SnapEdge(float center, float half) => Mathf.Round((center - half) / CellSize) * CellSize + half;
+
+    /// <summary>Half size of the footprint's axis-aligned box.</summary>
+    private static Vector2 HalfExtents(Furniture item)
+    {
+        var (right, forward) = Axes(item);
+        return new Vector2(Mathf.Abs(right.x) * item.w + Mathf.Abs(forward.x) * item.h,
+                           Mathf.Abs(right.y) * item.w + Mathf.Abs(forward.y) * item.h) / 2f;
+    }
+
+    /// <summary>Applies a change to the item, restacks the room and keeps it only if everything still fits.</summary>
+    public static bool TryChange(RoomFromJson room, Furniture item, System.Action change)
+    {
+        var before = room.objects.Select(o => (o, o.x, o.y, o.w, o.h, o.z, o.r, o.offset)).ToList();
+        change();
+        Restack(room);
+        // What rests on an item is not in its way.
+        if (room.objects.All(o => Evaluate(room, o, out float offset, Riders(room, o)) && Mathf.Abs(offset - o.offset) <= Tolerance))
+            return true;
+
+        foreach (var (o, x, y, w, h, z, r, offset) in before) (o.x, o.y, o.w, o.h, o.z, o.r, o.offset) = (x, y, w, h, z, r, offset);
+        return false;
+    }
+
+    /// <summary>Turns the item around its center, carrying what is stacked on it.</summary>
+    public static bool TryRotate(RoomFromJson room, Furniture item, float degrees)
+    {
+        List<Furniture> riders = Riders(room, item);
+        return TryChange(room, item, () =>
         {
-            bool onSide = area.xMin < Tolerance || area.xMax > room.width - Tolerance;
-            bool onEnd = area.yMin < Tolerance || area.yMax > room.height - Tolerance;
-            if (!onSide && !onEnd) return null;
-            bool vertical = onSide && (!onEnd || area.height >= area.width);
-            item.w = vertical ? area.height : area.width;
-            item.h = DoorDepth;
-            item.z = DoorHeight;
-            SnapToWall(room, item, vertical);
-            return item;
-        }
-
-        // Match the model's long side to the area's long side, then put its back to the nearest wall.
-        bool aligned = naturalSize.x >= naturalSize.z == area.width >= area.height;
-        item.w = aligned ? area.width : area.height;
-        item.h = aligned ? area.height : area.width;
-        if (aligned) item.r = area.yMin <= room.height - area.yMax ? 0 : 180;
-        else item.r = area.xMin <= room.width - area.xMax ? 90 : 270;
-        item.z = naturalSize.y * Mathf.Min(item.w / naturalSize.x, item.h / naturalSize.z);
-        return item;
+            Quaternion turn = Quaternion.Euler(0, degrees, 0);
+            foreach (Furniture rider in riders)
+            {
+                Vector3 offset = turn * new Vector3(rider.x - item.x, 0, rider.y - item.y);
+                (rider.x, rider.y) = (item.x + offset.x, item.y + offset.z);
+                rider.r = Mathf.Repeat(rider.r + degrees, 360f);
+            }
+            item.r = Mathf.Repeat(item.r + degrees, 360f);
+        });
     }
 
     public static void SnapToWall(RoomFromJson room, Furniture door, bool? vertical = null)
@@ -97,6 +128,12 @@ public static class RoomRules
     public static void Remove(RoomFromJson room, Furniture item)
     {
         room.objects.Remove(item);
+        Restack(room);
+    }
+
+    /// <summary>Settles every item on the top of whatever sits under it, lowest first.</summary>
+    public static void Restack(RoomFromJson room)
+    {
         foreach (Furniture o in room.objects.Where(o => !IsDoor(o)).OrderBy(o => o.offset).ToList())
             o.offset = room.objects.Where(s => !IsDoor(s) && s.offset < o.offset && Contains(s, o))
                                    .Select(s => s.offset + s.z).DefaultIfEmpty(0).Max();

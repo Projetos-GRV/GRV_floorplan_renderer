@@ -43,5 +43,9 @@ public class GameObjectEntry
 {
     public string key;
     public GameObject value;
+    // Catalog fields; an entry without a label stays out of the catalog. A zero size means the model's own size.
+    public string label;
+    public string category;
+    public Vector3 size;
 }
 

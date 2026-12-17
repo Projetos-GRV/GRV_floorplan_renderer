@@ -177,16 +177,8 @@ public class FloorplanBuilder : MonoBehaviour
         bool isDoor = RoomRules.IsDoor(item);
         Vector3 size = new Vector3(item.w, isDoor ? Mathf.Min(item.z, maxDoorHeight) : item.z, item.h);
 
-        GameObject model = prefab != null ? Instantiate(prefab) : GameObject.CreatePrimitive(PrimitiveType.Cube);
-        if (model.TryGetComponent(out Rescale3DObject rescale)) rescale.FitSize(size, 0f);
-        else model.transform.localScale = size;
-        foreach (var modelCollider in model.GetComponentsInChildren<Collider>()) Destroy(modelCollider);
-
-        GameObject root = new GameObject(item.name);
+        GameObject root = CreateModel(prefab, size, item.name);
         root.layer = LayerMask.NameToLayer("Furniture");
-        Bounds bounds = Rescale3DObject.WorldBounds(model);
-        model.transform.position -= new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
-        model.transform.SetParent(root.transform, true);
 
         BoxCollider box = root.AddComponent<BoxCollider>();
         box.size = size;
@@ -198,6 +190,21 @@ public class FloorplanBuilder : MonoBehaviour
 
         root.AddComponent<XRSimpleInteractable>();
         root.AddComponent<PlacedObject>().Init(item, parent, highlightMaterial);
+    }
+
+    /// <summary>The model stretched to the size, under a root at the center of its base. No colliders.</summary>
+    public static GameObject CreateModel(GameObject prefab, Vector3 size, string name)
+    {
+        GameObject model = prefab != null ? Instantiate(prefab) : GameObject.CreatePrimitive(PrimitiveType.Cube);
+        if (model.TryGetComponent(out Rescale3DObject rescale)) rescale.FitSize(size, 0f);
+        else model.transform.localScale = size;
+        foreach (var modelCollider in model.GetComponentsInChildren<Collider>()) Destroy(modelCollider);
+
+        GameObject root = new GameObject(name);
+        Bounds bounds = Rescale3DObject.WorldBounds(model);
+        model.transform.position -= new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+        model.transform.SetParent(root.transform, true);
+        return root;
     }
 
     /// <summary>

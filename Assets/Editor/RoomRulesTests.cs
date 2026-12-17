@@ -51,24 +51,58 @@ public class RoomRulesTests
     }
 
     [Test]
-    public void DoorNeedsAWall()
+    public void MoveToPutsTheFootprintEdgesOnTheGrid()
     {
-        Vector3 size = new(1, 2, 0.1f);
-        Assert.IsNull(RoomRules.FromArea(Room(), "door", new Rect(1, 1, 0.9f, 0.1f), size));
+        Furniture desk = Box(0, 0, 1, 0.5f);
+        RoomRules.MoveTo(Room(), desk, new Vector2(1.23f, 0.87f));
+        Assert.AreEqual(1.2f, desk.x, 1e-4f);
+        Assert.AreEqual(0.85f, desk.y, 1e-4f);
 
-        Furniture right = RoomRules.FromArea(Room(), "door", new Rect(4.95f, 1, 0.05f, 0.9f), size);
-        Assert.AreEqual((5f, 270f, 0.9f), (right.x, right.r, right.w));
-        Furniture near = RoomRules.FromArea(Room(), "door", new Rect(2, 0, 0.8f, 0.05f), size);
-        Assert.AreEqual((0f, 0f, 0.8f), (near.y, near.r, near.w));
+        desk.r = 90;
+        RoomRules.MoveTo(Room(), desk, new Vector2(1.23f, 0.87f));
+        Assert.AreEqual(1.25f, desk.x, 1e-4f);
+        Assert.AreEqual(0.9f, desk.y, 1e-4f);
     }
 
     [Test]
-    public void FurnitureTurnsItsBackToTheNearestWall()
+    public void DoorGoesToTheNearestWallOnTheGrid()
     {
-        Vector3 bed = new(1.5f, 1, 2);
-        Assert.AreEqual(90f, RoomRules.FromArea(Room(), "bed", new Rect(0, 1, 2, 1.5f), bed).r);
-        Assert.AreEqual(270f, RoomRules.FromArea(Room(), "bed", new Rect(3, 1, 2, 1.5f), bed).r);
-        Assert.AreEqual(180f, RoomRules.FromArea(Room(), "bed", new Rect(1, 1, 1.5f, 2), bed).r);
+        Furniture door = RoomRules.Create("door", new Vector3(0.8f, 2.1f, 0.5f));
+        Assert.AreEqual(RoomRules.DoorDepth, door.h);
+        RoomRules.MoveTo(Room(), door, new Vector2(4.8f, 1.23f));
+        Assert.AreEqual((5f, 270f), (door.x, door.r));
+        Assert.AreEqual(1.2f, door.y, 1e-4f);
+    }
+
+    [Test]
+    public void ChangeThatHitsANeighbourIsUndone()
+    {
+        Furniture desk = Box(1, 1);
+        RoomFromJson room = Room(desk, Box(2.1f, 1));
+        Assert.IsFalse(RoomRules.TryChange(room, desk, () => desk.w = 1.4f));
+        Assert.AreEqual(1f, desk.w);
+        Assert.IsTrue(RoomRules.TryChange(room, desk, () => desk.w = 1.2f));
+    }
+
+    [Test]
+    public void ChangeRestacksAndRefusesToSwallowAFloorItem()
+    {
+        Furniture table = Box(1, 1), lamp = Box(1, 1, 0.2f, 0.2f, offset: 0.5f), box = Box(1.8f, 1, 0.2f, 0.2f);
+        RoomFromJson room = Room(table, lamp, box);
+        Assert.IsTrue(RoomRules.TryChange(room, table, () => table.z = 0.7f));
+        Assert.AreEqual(0.7f, lamp.offset, 1e-4f);
+        Assert.IsFalse(RoomRules.TryChange(room, table, () => table.w = 2f));
+    }
+
+    [Test]
+    public void RotationCarriesWhatIsOnTop()
+    {
+        Furniture table = Box(1, 1, 1, 0.6f), lamp = Box(1.3f, 1, 0.2f, 0.2f, offset: 0.5f);
+        RoomFromJson room = Room(table, lamp);
+        Assert.IsTrue(RoomRules.TryRotate(room, table, 90));
+        Assert.AreEqual((90f, 90f), (table.r, lamp.r));
+        Assert.AreEqual(1f, lamp.x, 1e-4f);
+        Assert.AreEqual(0.7f, lamp.y, 1e-4f);
     }
 
     [Test]

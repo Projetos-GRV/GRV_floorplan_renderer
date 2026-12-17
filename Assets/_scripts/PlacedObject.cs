@@ -1,21 +1,21 @@
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.XR.Interaction.Toolkit;
-using UnityEngine.XR.Interaction.Toolkit.Attachment;
+using UnityEngine.XR.Interaction.Toolkit.Filtering;
 using UnityEngine.XR.Interaction.Toolkit.Interactables;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
 using static FloorplanObject;
 
-/// <summary>Moves and rotates one item on the room floor, in the miniature or at full scale.</summary>
+/// <summary>Moves and turns one item on the room floor, in the miniature or at full scale. A tap only selects it.</summary>
 public class PlacedObject : MonoBehaviour
 {
-    private const float TurnSpeed = 90f;
-    private const float StickDeadZone = 0.3f;
     // Below this slope the ray is nearly parallel to the floor, so the hit point jumps and the grab point is used instead.
     private const float MinRaySlope = 0.35f;
 
     public static Furniture Selected { get; set; }
+    public static bool IsDragging { get; private set; }
 
     private Furniture _item;
     private Transform _room;
@@ -31,25 +31,32 @@ public class PlacedObject : MonoBehaviour
     {
         _item = item;
         _room = room;
-
-        GameObject box = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        Destroy(box.GetComponent<Collider>());
-        BoxCollider body = GetComponent<BoxCollider>();
-        box.transform.SetParent(transform, false);
-        box.transform.localPosition = body.center;
-        box.transform.localScale = body.size + Vector3.one * 0.02f;
-        _highlight = box.GetComponent<Renderer>();
-        _highlight.sharedMaterial = highlightMaterial;
-        _highlight.enabled = false;
+        _highlight = CreateHighlight(transform, GetComponent<BoxCollider>().size, highlightMaterial);
 
         XRSimpleInteractable interactable = GetComponent<XRSimpleInteractable>();
+        interactable.selectFilters.Add(new XRSelectFilterDelegate((_, _) => !PlacementTool.IsPlacing));
         interactable.selectEntered.AddListener(Grab);
         interactable.selectExited.AddListener(Release);
+    }
+
+    /// <summary>Translucent box around an item, tinted to show selection and validity.</summary>
+    public static Renderer CreateHighlight(Transform parent, Vector3 size, Material material)
+    {
+        GameObject box = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        Destroy(box.GetComponent<Collider>());
+        box.transform.SetParent(parent, false);
+        box.transform.localPosition = Vector3.up * size.y / 2f;
+        box.transform.localScale = size + Vector3.one * 0.02f;
+        Renderer renderer = box.GetComponent<Renderer>();
+        renderer.sharedMaterial = material;
+        renderer.enabled = false;
+        return renderer;
     }
 
     private void Grab(SelectEnterEventArgs args)
     {
         Selected = _item;
+        IsDragging = true;
         _hand = args.interactorObject;
         _started = false;
         _fits = true;
@@ -79,10 +86,9 @@ public class PlacedObject : MonoBehaviour
             _started = true;
         }
 
-        _item.x = point.x + _grabOffset.x;
-        _item.y = point.y + _grabOffset.y;
-        if (RoomRules.IsDoor(_item)) RoomRules.SnapToWall(FloorplanManager.Room, _item);
-        else _item.r = Mathf.Repeat(_item.r + StickX() * TurnSpeed * Time.deltaTime, 360f);
+        if (!RoomRules.IsDoor(_item) && EditorInput.Rotate.WasPerformedThisFrame())
+            _item.r = Mathf.Repeat(_item.r + EditorInput.RotationStep, 360f);
+        RoomRules.MoveTo(FloorplanManager.Room, _item, point + _grabOffset);
 
         bool fits = RoomRules.Evaluate(FloorplanManager.Room, _item, out _item.offset, _riders);
         if (_fits && !fits) (_hand as XRBaseInputInteractor)?.SendHapticImpulse(0.4f, 0.08f);
@@ -97,6 +103,8 @@ public class PlacedObject : MonoBehaviour
     private void Release(SelectExitEventArgs args)
     {
         _hand = null;
+        IsDragging = false;
+        bool moved = (_item.x, _item.y, _item.r, _item.offset) != _original;
         if (args.isCanceled || !_fits)
             (_item.x, _item.y, _item.r, _item.offset) = _original;
         else
@@ -108,9 +116,11 @@ public class PlacedObject : MonoBehaviour
                 rider._item.r = Mathf.Repeat(rider._item.r + _item.r - _original.r, 360f);
                 rider._item.offset += _item.offset - _original.offset;
             }
+        foreach (PlacedObject rider in GetComponentsInChildren<PlacedObject>().Where(p => p != this))
+            rider.transform.SetParent(_room, true);
 
-        // Canceled means the view itself is going away, so there is nothing to rebuild.
-        if (!args.isCanceled) FloorplanManager.Commit();
+        // Canceled means the view itself is going away; a tap without moving only selects, so nothing needs rebuilding.
+        if (!args.isCanceled && (moved || !_fits)) FloorplanManager.Commit();
     }
 
     private bool TryGetPoint(out Vector2 point)
@@ -121,14 +131,7 @@ public class PlacedObject : MonoBehaviour
         return true;
     }
 
-    private float StickX()
-    {
-        if (_hand is not NearFarInteractor hand || hand.interactionAttachController is not InteractionAttachController attach) return 0;
-        float x = attach.manipulationInput.ReadValue().x;
-        return Mathf.Abs(x) > StickDeadZone ? x : 0;
-    }
-
-    private static Transform RayOf(IXRInteractor hand) =>
+    public static Transform RayOf(IXRInteractor hand) =>
         hand is IXRRayProvider ray ? ray.GetOrCreateRayOrigin() : hand.transform;
 
     /// <summary>Where the controller ray crosses the room floor, in room meters.</summary>
@@ -151,4 +154,21 @@ public static class EditorColors
     public static readonly Color Valid = new(0.16f, 0.75f, 0.42f, 0.45f);
     public static readonly Color Invalid = new(0.90f, 0.22f, 0.24f, 0.50f);
     public static readonly Color Selected = new(0.35f, 0.65f, 1f, 0.25f);
+    // Darker than the grid lines so the cell under the ray stands out on the light board.
+    public static readonly Color Cursor = new(0.07f, 0.33f, 0.72f, 0.9f);
+}
+
+/// <summary>Right-hand buttons of the editor: A turns what is being placed or dragged, B cancels or deselects.</summary>
+public static class EditorInput
+{
+    public const float RotationStep = 45f;
+
+    public static readonly InputAction Rotate = new(binding: "<XRController>{RightHand}/{PrimaryButton}");
+    public static readonly InputAction Back = new(binding: "<XRController>{RightHand}/{SecondaryButton}");
+
+    static EditorInput()
+    {
+        Rotate.Enable();
+        Back.Enable();
+    }
 }
