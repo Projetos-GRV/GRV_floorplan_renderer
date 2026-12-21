@@ -12,6 +12,8 @@ public class PlacementTool : MonoBehaviour
     private const float CursorLift = 0.02f;
     private const float GridLift = 0.005f;
     private const float MaxRayDistance = 30f;
+    // A controller this close to a floor (in world meters) places by touch instead of by ray.
+    private const float TouchHeight = 0.08f;
 
     [SerializeField] private NearFarInteractor hand;
     [SerializeField] private FloorplanBuilder[] rooms;
@@ -124,13 +126,18 @@ public class PlacementTool : MonoBehaviour
         FloorplanManager.Commit();
     }
 
-    /// <summary>The nearest room floor under the ray, or the top of a piece of furniture when that is closer.</summary>
+    /// <summary>
+    /// The floor point under the controller when it touches a floor; otherwise the nearest floor under the ray,
+    /// or the top of a piece of furniture when that is closer.
+    /// </summary>
     private bool TryFindFloor(out FloorplanBuilder found, out Vector2 point)
     {
         found = null;
         point = default;
         RoomFromJson data = FloorplanManager.Room;
-        if (data == null || hand.TryGetCurrentUIRaycastResult(out _)) return false;
+        if (data == null) return false;
+        if (TryTouchFloor(data, out found, out point)) return true;
+        if (hand.TryGetCurrentUIRaycastResult(out _)) return false;
 
         Transform origin = PlacedObject.RayOf(hand);
         float best = MaxRayDistance;
@@ -152,6 +159,24 @@ public class PlacementTool : MonoBehaviour
                     (found, point) = (room, new Vector2(local.x, local.z));
                 }
         return found != null;
+    }
+
+    private bool TryTouchFloor(RoomFromJson data, out FloorplanBuilder found, out Vector2 point)
+    {
+        Vector3 tip = hand.transform.position;
+        foreach (FloorplanBuilder room in rooms)
+        {
+            if (!room.isActiveAndEnabled || room.Room == null) continue;
+            Vector3 local = room.transform.InverseTransformPoint(tip);
+            Vector3 floor = room.transform.TransformPoint(new Vector3(local.x, FloorplanBuilder.FLOOR_TOP, local.z));
+            float above = Vector3.Dot(tip - floor, room.transform.up);
+            bool inside = local.x >= 0 && local.z >= 0 && local.x <= data.width && local.z <= data.height;
+            if (!inside || above < -TouchHeight || above > TouchHeight) continue;
+            (found, point) = (room, new Vector2(local.x, local.z));
+            return true;
+        }
+        (found, point) = (null, default);
+        return false;
     }
 
     private void ShowCursor(FloorplanBuilder room, Vector2 point)

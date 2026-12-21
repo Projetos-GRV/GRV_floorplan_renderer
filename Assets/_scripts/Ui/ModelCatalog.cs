@@ -3,7 +3,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-/// <summary>Left-hand menu: a catalog tab with models by category, which start placement, and a room tab.</summary>
+/// <summary>Left-hand menu: tabs for the catalog (models by category, which start placement), the room and online import.</summary>
 public class ModelCatalog : MonoBehaviour
 {
     private const int ThumbnailLayer = 30;
@@ -12,9 +12,9 @@ public class ModelCatalog : MonoBehaviour
 
     [SerializeField] private ModelList modelList;
     [SerializeField] private PlacementTool placement;
-    [SerializeField] private Toggle catalogTab;
-    [SerializeField] private GameObject catalogPage;
-    [SerializeField] private GameObject roomPage;
+    // Same order in both; the first page is the catalog.
+    [SerializeField] private Toggle[] tabs;
+    [SerializeField] private GameObject[] pages;
     [SerializeField] private Toggle categoryTemplate;
     [SerializeField] private Toggle itemTemplate;
     [SerializeField] private TMP_Text hint;
@@ -23,52 +23,77 @@ public class ModelCatalog : MonoBehaviour
     private static readonly Dictionary<string, string> Labels = new();
     private readonly Dictionary<string, Toggle> _items = new();
     private readonly Dictionary<Toggle, string> _categoryOf = new();
+    private readonly List<string> _categories = new();
+    private string _category;
 
     public static string LabelOf(string itemName) =>
-        Labels.TryGetValue(itemName, out string label) ? label : itemName;
+        Labels.TryGetValue(itemName, out string label) ? label : ModelLibrary.Find(itemName)?.label ?? itemName;
+
+    /// <summary>Author and license of an imported model, or null for the project's own models.</summary>
+    public static string CreditOf(string itemName) => ModelLibrary.Find(itemName)?.Credit;
 
     private void Awake()
     {
         HashSet<GameObject> seen = new();
-        List<string> categories = new();
         foreach (GameObjectEntry entry in modelList.GetEntries())
         {
             // "lamp" and "abajour" point to the same prefab; entries without a label are not offered.
             if (entry.value == null || string.IsNullOrEmpty(entry.label) || !seen.Add(entry.value)) continue;
-            string key = entry.key;
-            string itemName = key == "SingleDoor" ? "door" : key;
+            string itemName = entry.key == "SingleDoor" ? "door" : entry.key;
             Labels[itemName] = entry.label;
             Vector3 size = entry.size != Vector3.zero ? entry.size : Rescale3DObject.WorldBounds(entry.value).size;
-
-            if (!categories.Contains(entry.category))
-            {
-                categories.Add(entry.category);
-                CreateCategory(entry.category, categories.Count == 1);
-            }
-
-            Toggle item = Instantiate(itemTemplate, itemTemplate.transform.parent);
-            item.name = key;
-            item.GetComponentInChildren<TMP_Text>().text = entry.label;
-            item.GetComponentInChildren<RawImage>().texture = RenderThumbnail(entry.value, size);
-            item.onValueChanged.AddListener(on =>
-            {
-                if (on) placement.Begin(key, itemName, entry.value, size);
-                else if (placement.PlacingKey == key) placement.End();
-            });
-            _items[key] = item;
-            _categoryOf[item] = entry.category;
+            AddItem(entry.key, itemName, entry.label, entry.category, entry.value, size);
         }
+        foreach (ImportedModel model in ModelLibrary.Models)
+            if (ModelLibrary.Get(model.key) != null) AddImported(model);
+        ModelLibrary.Added += AddImported;
         itemTemplate.gameObject.SetActive(false);
         categoryTemplate.gameObject.SetActive(false);
 
-        catalogTab.onValueChanged.AddListener(ShowCatalog);
+        for (int i = 0; i < tabs.Length; i++)
+        {
+            int page = i;
+            tabs[i].onValueChanged.AddListener(on => { if (on) ShowPage(page); });
+        }
         placement.Changed += SyncItems;
-        ShowCategory(categories[0]);
-        ShowCatalog(catalogTab.isOn);
+        ShowCategory(_categories[0]);
+        ShowPage(System.Array.FindIndex(tabs, t => t.isOn));
         SyncItems();
     }
 
-    private void OnDestroy() => placement.Changed -= SyncItems;
+    private void AddImported(ImportedModel model)
+    {
+        if (!_items.ContainsKey(model.key))
+            AddItem(model.key, model.key, model.label, ModelLibrary.Category, ModelLibrary.Get(model.key), model.Size);
+    }
+
+    private void AddItem(string key, string itemName, string label, string category, GameObject prefab, Vector3 size)
+    {
+        if (!_categories.Contains(category))
+        {
+            _categories.Add(category);
+            CreateCategory(category, _categories.Count == 1);
+        }
+
+        Toggle item = Instantiate(itemTemplate, itemTemplate.transform.parent);
+        item.name = key;
+        item.gameObject.SetActive(_category == null || _category == category);
+        item.GetComponentInChildren<TMP_Text>().text = label;
+        item.GetComponentInChildren<RawImage>().texture = RenderThumbnail(prefab, size);
+        item.onValueChanged.AddListener(on =>
+        {
+            if (on) placement.Begin(key, itemName, prefab, size);
+            else if (placement.PlacingKey == key) placement.End();
+        });
+        _items[key] = item;
+        _categoryOf[item] = category;
+    }
+
+    private void OnDestroy()
+    {
+        placement.Changed -= SyncItems;
+        ModelLibrary.Added -= AddImported;
+    }
 
     private void CreateCategory(string category, bool on)
     {
@@ -76,19 +101,20 @@ public class ModelCatalog : MonoBehaviour
         toggle.name = category;
         toggle.GetComponentInChildren<TMP_Text>().text = category;
         toggle.SetIsOnWithoutNotify(on);
+        toggle.gameObject.SetActive(true);
         toggle.onValueChanged.AddListener(isOn => { if (isOn) ShowCategory(category); });
     }
 
     private void ShowCategory(string category)
     {
+        _category = category;
         foreach (var (item, itemCategory) in _categoryOf) item.gameObject.SetActive(itemCategory == category);
     }
 
-    private void ShowCatalog(bool on)
+    private void ShowPage(int index)
     {
-        catalogPage.SetActive(on);
-        roomPage.SetActive(!on);
-        if (!on) placement.End();
+        for (int i = 0; i < pages.Length; i++) pages[i].SetActive(i == index);
+        if (index != 0) placement.End();
     }
 
     private void SyncItems()

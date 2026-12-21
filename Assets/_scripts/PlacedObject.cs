@@ -64,7 +64,7 @@ public class PlacedObject : MonoBehaviour
         _riders = RoomRules.Riders(FloorplanManager.Room, _item);
         foreach (PlacedObject other in _room.GetComponentsInChildren<PlacedObject>())
             if (_riders.Contains(other._item)) other.transform.SetParent(transform, true);
-        _usePlane = Mathf.Abs(Vector3.Dot(RayOf(_hand).forward, _room.up)) > MinRaySlope;
+        _usePlane = !IsTouching(_hand) && Mathf.Abs(Vector3.Dot(RayOf(_hand).forward, _room.up)) > MinRaySlope;
         float hitHeight = _hand is IXRRayProvider ray ? _room.InverseTransformPoint(ray.rayEndPoint).y : 0;
         float bottom = transform.localPosition.y;
         _grabHeight = Mathf.Clamp(hitHeight, bottom, bottom + GetComponent<BoxCollider>().size.y);
@@ -133,6 +133,19 @@ public class PlacedObject : MonoBehaviour
 
     public static Transform RayOf(IXRInteractor hand) =>
         hand is IXRRayProvider ray ? ray.GetOrCreateRayOrigin() : hand.transform;
+
+    /// <summary>True while the hand holds something it touched, instead of something it pointed at.</summary>
+    public static bool IsTouching(IXRInteractor hand) =>
+        hand is NearFarInteractor nearFar && nearFar.selectionRegion.Value == NearFarInteractor.Region.Near;
+
+    /// <summary>Where the hand acts on the room floor: under the controller when touching, else where the ray meets it.</summary>
+    public static bool TryGetFloorPoint(IXRInteractor hand, Transform room, out Vector2 point)
+    {
+        if (!IsTouching(hand)) return TryHitFloor(hand, room, out point);
+        Vector3 local = room.InverseTransformPoint(hand.GetAttachTransform(null).position);
+        point = new Vector2(local.x, local.z);
+        return true;
+    }
 
     /// <summary>Where the controller ray crosses the room floor, in room meters.</summary>
     public static bool TryHitFloor(IXRInteractor hand, Transform room, out Vector2 point) =>

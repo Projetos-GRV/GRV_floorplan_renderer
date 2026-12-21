@@ -60,7 +60,7 @@ public class GridBoard : MonoBehaviour
 
     private void Update()
     {
-        if (corner.isSelected && PlacedObject.TryHitFloor(corner.firstInteractorSelecting, miniature, out Vector2 size))
+        if (corner.isSelected && PlacedObject.TryGetFloorPoint(corner.firstInteractorSelecting, miniature, out Vector2 size))
             ShowSize(new Vector2(SnapSize(size.x), SnapSize(size.y)));
     }
 

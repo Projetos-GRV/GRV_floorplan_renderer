@@ -52,6 +52,7 @@ public class UIManager : MonoBehaviour
 
     private IEnumerator Start()
     {
+        _ = ModelLibrary.LoadAll();
         // The headset pose arrives a few frames after startup; until then the menu would open on the floor.
         float deadline = Time.time + TrackingTimeout;
         Transform head = _origin.Camera.transform;

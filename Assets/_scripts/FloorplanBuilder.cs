@@ -162,7 +162,9 @@ public class FloorplanBuilder : MonoBehaviour
                 {
                     if (furn == null) continue;
 
-                    var prefab = data.modelList.Get(RoomRules.IsDoor(furn) ? "SingleDoor" : furn.name);
+                    var prefab = ModelLibrary.IsImported(furn.name)
+                        ? ModelLibrary.Get(furn.name)
+                        : data.modelList.Get(RoomRules.IsDoor(furn) ? "SingleDoor" : furn.name);
                     PlaceItem(furn, prefab, comodoGO.transform, data.wallHeight);
                 }
             }

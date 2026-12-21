@@ -28,6 +28,7 @@ public class PropertiesPanel : MonoBehaviour
     [SerializeField] private Row width, depth, height, rotation;
     [SerializeField] private Toggle keepProportion;
     [SerializeField] private TMP_Text message;
+    [SerializeField] private TMP_Text credit;
     [SerializeField] private Button remove;
     [SerializeField] private NearFarInteractor hand;
 
@@ -65,6 +66,9 @@ public class PropertiesPanel : MonoBehaviour
         rotation.root.SetActive(!door);
         keepProportion.gameObject.SetActive(!door);
         title.text = ModelCatalog.LabelOf(_item.name);
+        string author = ModelCatalog.CreditOf(_item.name);
+        credit.gameObject.SetActive(author != null);
+        credit.text = author;
         width.value.text = GridBoard.Meters(_item.w);
         depth.value.text = GridBoard.Meters(_item.h);
         height.value.text = GridBoard.Meters(_item.z);
