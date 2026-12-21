@@ -13,11 +13,11 @@ MonoBehaviour:
   m_Name: ModelList
   m_EditorClassIdentifier: 
   entries:
-  - key: bed
-    value: {fileID: 3947218345509346498, guid: d43a7e7be8d08ec4c9c0529d77267257, type: 3}
-    label: Cama de casal
+  - key: singleBed
+    value: {fileID: 8102673391290823112, guid: ec827e860f05ac3489b382a47a9ebe06, type: 3}
+    label: Cama de solteiro
     category: Camas
-    size: {x: 0, y: 0, z: 0}
+    size: {x: 0.95, y: 0.9, z: 2}
   - key: bedside_table
     value: {fileID: 3770915238474121022, guid: 84045fa4e8bdb24408ea8dd2406e37cb, type: 3}
     label: "Bid\xEA"
@@ -38,11 +38,6 @@ MonoBehaviour:
     label: 
     category: 
     size: {x: 0, y: 0, z: 0}
-  - key: singleBed
-    value: {fileID: 8102673391290823112, guid: ec827e860f05ac3489b382a47a9ebe06, type: 3}
-    label: Cama de solteiro
-    category: Camas
-    size: {x: 0.95, y: 0.9, z: 2}
   - key: desk
     value: {fileID: 3753765588613059915, guid: ec0d295cc766aac4c93480bd354cf3f4, type: 3}
     label: Bancada
